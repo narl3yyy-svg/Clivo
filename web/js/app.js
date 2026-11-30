@@ -51,12 +51,43 @@ function screenAngle() {
   return (360 - (window.orientation || 0)) % 360;
 }
 
+let motionEvents = 0; // devicemotion events seen (with or without data), for the diagnosis
 function onMotion(e) {
+  motionEvents++;
   const a = e.accelerationIncludingGravity;
   if (!a || a.x === null || a.y === null || a.z === null) return;
   let { x, y, z } = a;
   // iOS reports gravity with the opposite sign to the standard (and Android).
   if (iOS) [x, y, z] = [-x, -y, -z];
+  feed(x, y, z, 'motion');
+}
+
+// Chrome, Edge and Samsung Internet on Android also offer the Generic Sensor API, which
+// reports exactly why a sensor can't be used (blocked, missing...). Same axes as Android.
+let sensor = null;
+let sensorError = '';
+function startGravitySensor() {
+  const Ctor = window.GravitySensor || window.Accelerometer;
+  if (!Ctor || sensor) return;
+  try {
+    sensor = new Ctor({ frequency: 30, referenceFrame: 'device' });
+    sensor.addEventListener('reading', () => {
+      if (sensor.x !== null && sensor.x !== undefined) feed(sensor.x, sensor.y, sensor.z, 'sensor');
+    });
+    sensor.addEventListener('error', (e) => {
+      sensorError = `${e.error?.name || 'Error'}: ${e.error?.message || ''}`.trim();
+      sensor = null;
+    });
+    sensor.start();
+  } catch (e) {
+    sensorError = `${e.name}: ${e.message}`;
+    sensor = null;
+  }
+}
+
+let source = '';
+function feed(x, y, z, from) {
+  if (!source) source = from;
   // Device axes to screen axes, so readings match what is drawn if the page rotates.
   const t = rad(screenAngle());
   const sx = x * Math.cos(t) + y * Math.sin(t);
@@ -300,15 +331,8 @@ function listen() {
   if (listening) return;
   listening = true;
   window.addEventListener('devicemotion', onMotion);
+  startGravitySensor();
   keepAwake();
-  requestDraw();
-}
-
-function showNoSensor(reason) {
-  if (reason) $('[data-nosensor-text]').textContent = reason;
-  $('[data-qr]').innerHTML = qrSvg(location.href.split('#')[0], { label: 'Link to open Clivo on your phone' });
-  $('[data-nosensor]').hidden = false;
-  message = 'No motion sensor on this device';
   requestDraw();
 }
 
@@ -320,9 +344,42 @@ const gotReading = (ms) =>
     tick();
   });
 
-// Some browsers (Safari on iPhone and iPad, and sometimes others) only share motion after a
-// tap on a button. Ask that way; whatever the answer, keep listening and see if data comes.
-function askWithTap(denied) {
+const iOSAsk = () => 'DeviceMotionEvent' in window && typeof DeviceMotionEvent.requestPermission === 'function';
+// A mouse or trackpad as the main pointer means a computer (even with a touchscreen).
+const isComputer = () => matchMedia('(pointer: fine)').matches;
+
+/** On a computer: offer the phone. */
+function showComputer() {
+  $('[data-qr]').innerHTML = qrSvg(location.href.split('#')[0], { label: 'Link to open Clivo on your phone' });
+  $('[data-qr-wrap]').hidden = false;
+  $('[data-nosensor]').hidden = false;
+  message = 'No motion sensor on this device';
+  requestDraw();
+}
+
+/** On a phone or tablet that sends no data: say why, as precisely as the browser lets us. */
+async function showProblem() {
+  let blocked = /NotAllowed|Security/.test(sensorError);
+  try {
+    const states = await Promise.all(['accelerometer', 'gyroscope'].map((name) => navigator.permissions.query({ name }).then((r) => r.state)));
+    if (states.includes('denied')) blocked = true;
+  } catch {}
+  $('[data-nosensor-title]').textContent = 'Clivo can’t read the motion sensor';
+  $('[data-nosensor-text]').textContent = blocked
+    ? 'Motion sensors are blocked for this site. In Chrome: tap the icon left of the address › Permissions (or Site settings) › Motion sensors › Allow. Then reload this page.'
+    : iOS
+      ? 'Allow motion access: Settings › Safari › Advanced › Website Data, remove apps.narl3y.bid, then reload this page and tap Start › Allow.'
+      : 'Your browser isn’t sharing motion data with this page. Check that motion sensors are allowed for this site (Chrome: Settings › Site settings › Motion sensors), close other tabs that use sensors, and reload. If it still fails, try Chrome.';
+  $('[data-qr-wrap]').hidden = true;
+  $('[data-details]').textContent = `Details: ${navigator.userAgent.match(/(SamsungBrowser|Firefox|EdgA|OPR|Chrome|Safari)\/[\d.]+/)?.[0] || 'browser'} · motion events ${motionEvents} · sensor ${sensorError || (window.GravitySensor || window.Accelerometer ? 'no readings' : 'not offered')}${blocked ? ' · blocked' : ''}`;
+  $('[data-details]').hidden = false;
+  $('[data-retry]').hidden = false;
+  $('[data-nosensor]').hidden = false;
+}
+$('[data-retry]').addEventListener('click', () => location.reload());
+
+// Safari on iPhone and iPad (and a few others) only share motion after a tap on a button.
+function askWithTap() {
   $('[data-start]').hidden = false;
   $('[data-go]').addEventListener('click', async () => {
     try {
@@ -330,24 +387,18 @@ function askWithTap(denied) {
     } catch {}
     $('[data-start]').hidden = true;
     listen();
-    if (!(await gotReading(2500))) showNoSensor(denied);
+    startGravitySensor();
+    if (!(await gotReading(2500))) showProblem();
   }, { once: true });
 }
 
-const canAsk = 'DeviceMotionEvent' in window && typeof DeviceMotionEvent.requestPermission === 'function';
-const isComputer = !navigator.maxTouchPoints && matchMedia('(pointer: fine)').matches;
-const DENIED = 'Clivo can’t read the motion sensor. Allow motion and orientation access for this site in your browser’s settings, then reload.';
-
 async function start() {
-  if (!('DeviceMotionEvent' in window)) return showNoSensor();
-  // iPhone and iPad never send motion data before a tap.
-  if (iOS && canAsk) return askWithTap(DENIED);
-  // Android and everything else: just listen.
-  listen();
+  if (iOS && iOSAsk()) return askWithTap(); // iPhone and iPad send nothing before a tap
+  listen(); // Android and everything else: just listen
   if (await gotReading(1500)) return;
-  if (isComputer) return showNoSensor();
-  if (canAsk) return askWithTap(DENIED);
-  if (!(await gotReading(2500))) showNoSensor(DENIED);
+  if (isComputer()) return showComputer();
+  if (iOSAsk()) return askWithTap();
+  if (!(await gotReading(2500))) showProblem();
 }
 start();
 

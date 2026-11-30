@@ -1,5 +1,5 @@
 // Offline support: keeps a copy of Clivo so it opens without a connection.
-const CACHE = 'clivo-web-2';
+const CACHE = 'clivo-web-3';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/qr.js', 'icon.svg', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
