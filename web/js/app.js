@@ -295,14 +295,13 @@ document.addEventListener('visibilitychange', () => {
 });
 
 let sawSensor = false;
+let listening = false;
 function listen() {
+  if (listening) return;
+  listening = true;
   window.addEventListener('devicemotion', onMotion);
   keepAwake();
   requestDraw();
-  // Computers fire no motion events (or only empty ones): offer the phone instead.
-  setTimeout(() => {
-    if (!sawSensor) showNoSensor();
-  }, 2500);
 }
 
 function showNoSensor(reason) {
@@ -313,22 +312,43 @@ function showNoSensor(reason) {
   requestDraw();
 }
 
-if (!('DeviceMotionEvent' in window)) {
-  showNoSensor();
-} else if (typeof DeviceMotionEvent.requestPermission === 'function') {
-  // iOS asks for motion access, and only after a tap.
+// Wait up to `ms` for the first real reading.
+const gotReading = (ms) =>
+  new Promise((resolve) => {
+    const t0 = Date.now();
+    const tick = () => (sawSensor ? resolve(true) : Date.now() - t0 > ms ? resolve(false) : setTimeout(tick, 100));
+    tick();
+  });
+
+// Some browsers (Safari on iPhone and iPad, and sometimes others) only share motion after a
+// tap on a button. Ask that way; whatever the answer, keep listening and see if data comes.
+function askWithTap(denied) {
   $('[data-start]').hidden = false;
   $('[data-go]').addEventListener('click', async () => {
-    let state = 'denied';
     try {
-      state = await DeviceMotionEvent.requestPermission();
+      await DeviceMotionEvent.requestPermission();
     } catch {}
     $('[data-start]').hidden = true;
-    if (state === 'granted') listen();
-    else showNoSensor('Clivo needs motion access to measure. Allow it in Safari’s settings for this site, then reload.');
-  });
-} else {
-  listen();
+    listen();
+    if (!(await gotReading(2500))) showNoSensor(denied);
+  }, { once: true });
 }
+
+const canAsk = 'DeviceMotionEvent' in window && typeof DeviceMotionEvent.requestPermission === 'function';
+const isComputer = !navigator.maxTouchPoints && matchMedia('(pointer: fine)').matches;
+const DENIED = 'Clivo can’t read the motion sensor. Allow motion and orientation access for this site in your browser’s settings, then reload.';
+
+async function start() {
+  if (!('DeviceMotionEvent' in window)) return showNoSensor();
+  // iPhone and iPad never send motion data before a tap.
+  if (iOS && canAsk) return askWithTap(DENIED);
+  // Android and everything else: just listen.
+  listen();
+  if (await gotReading(1500)) return;
+  if (isComputer) return showNoSensor();
+  if (canAsk) return askWithTap(DENIED);
+  if (!(await gotReading(2500))) showNoSensor(DENIED);
+}
+start();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
