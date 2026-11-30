@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Clivo · spirit level and inclinometer</title>
+  <meta name="description" content="A bubble level and angle gauge that runs in your phone's browser. No ads, no permissions beyond motion, no internet needed once loaded.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#12181e">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <main class="app">
+    <canvas class="gauge" data-gauge aria-label="Level reading" role="img"></canvas>
+    <p class="sr-only" aria-live="polite" data-readout></p>
+    <div class="buttons">
+      <button type="button" class="btn" data-calibrate title="Tap on a known level surface. Long-press to reset.">Calibrate</button>
+      <button type="button" class="btn" data-hold aria-pressed="false">Hold</button>
+    </div>
+  </main>
+
+  <div class="sheet" data-start hidden>
+    <div class="card">
+      <img src="icon.svg" alt="" width="64" height="64">
+      <h1>Clivo</h1>
+      <p>A spirit level and angle gauge. Clivo reads your phone's motion sensor; nothing leaves your device.</p>
+      <button type="button" class="btn btn--primary" data-go>Start</button>
+    </div>
+  </div>
+
+  <div class="sheet" data-nosensor hidden>
+    <div class="card">
+      <img src="icon.svg" alt="" width="64" height="64">
+      <h1>Open Clivo on your phone</h1>
+      <p data-nosensor-text>Clivo needs the motion sensor of a phone or tablet, and this device doesn't have one.</p>
+      <div class="qr" data-qr></div>
+      <p class="muted">Scan with your phone's camera.</p>
+    </div>
+  </div>
+
+  <div class="toast" data-toast role="status" aria-live="polite" hidden></div>
+</body>
+</html>
